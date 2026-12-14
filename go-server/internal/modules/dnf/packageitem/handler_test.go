@@ -29,6 +29,16 @@ func TestDecodeMagicBoxSingleRequest(t *testing.T) {
 	if got.ListType != listTypeMain || got.SlotIndex != 6 || got.MaterialSlotIndex != 7 {
 		t.Fatalf("got = %+v", got)
 	}
+	// The current paired client sends list byte 3 for a main-inventory box
+	// (2026-12-14: 封印的魔罐 at slot 72).
+	got, err = DecodeMagicBoxSingleRequest([]byte{clientObservedMainListType, 0x48, 0x00, 0xff, 0xff})
+	if err != nil {
+		t.Fatalf("DecodeMagicBoxSingleRequest(observed) error = %v", err)
+	}
+	if got.ListType != listTypeMain || got.RawListType != clientObservedMainListType ||
+		got.SlotIndex != 72 || got.MaterialSlotIndex != -1 {
+		t.Fatalf("observed list = %+v", got)
+	}
 }
 
 func TestHandlerBlocksPackageAck(t *testing.T) {

@@ -8,8 +8,16 @@ import (
 )
 
 const (
-	listTypeMain       byte = 0
+	listTypeMain byte = 0
+	// clientMainListType is the main-inventory list byte seen in older
+	// captures of the magic-box request.
 	clientMainListType byte = 4
+	// clientObservedMainListType is what the current paired client sends for
+	// an item in the main inventory: 2026-12-14, 封印的魔罐 2681819 at main
+	// slot 72 produced body [... 3 0x48 0x00 ...]. Item-list messages use 0 for
+	// main and 3 for the worn list, so this enum is specific to the box
+	// request; the owner still validates the item at the resolved slot.
+	clientObservedMainListType byte = 3
 )
 
 // SelectablePackageRequest 描述可选礼包开启请求。
@@ -133,7 +141,7 @@ func countAvatarChoices(body []byte) int {
 }
 
 func mapMagicBoxListType(raw byte) (byte, bool) {
-	if raw == listTypeMain || raw == clientMainListType {
+	if raw == listTypeMain || raw == clientMainListType || raw == clientObservedMainListType {
 		return listTypeMain, true
 	}
 	return raw, false
