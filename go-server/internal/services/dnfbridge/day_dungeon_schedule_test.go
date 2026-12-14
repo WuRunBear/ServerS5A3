@@ -36,10 +36,13 @@ func assertCurrentDayDungeonSchedulePackets(t *testing.T, data []byte, openIDs .
 }
 
 func TestDayDungeonScheduleWireAllWeekdaysCloseStaleMaps(t *testing.T) {
-	s := &Service{options: options{currentClientVersion: "official-24.9"}}
+	queue := newFakeCurrentDungeonDeathTimerQueue()
+	// 02:00 UTC = 10:00 UTC+8: outside 4907's 12:00-24:00 window.
+	queue.now = time.Date(2026, 10, 5, 2, 0, 0, 0, time.UTC)
+	s := &Service{options: options{currentClientVersion: "official-24.9"}, gameplayTimers: queue}
 	conn := &bufferConn{}
 	p := &gameSession{conn: conn, selectedCharacterID: 31}
-	want := [][]uint32{{4906}, {4910}, {4908}, {4907}, {4909}, {4906, 4908, 4910}, {4907, 4909}}
+	want := [][]uint32{{4906}, {4910}, {4908}, {}, {4909}, {4906, 4908, 4910}, {4909}}
 	for i, ids := range want {
 		conn.write.Reset()
 		if err := s.sendCurrentDayDungeonSchedule(p, uint16(2418+i), "七日契约核对"); err != nil {
@@ -49,10 +52,24 @@ func TestDayDungeonScheduleWireAllWeekdaysCloseStaleMaps(t *testing.T) {
 			t.Fatalf("周常以外多发数据：%x", rest)
 		}
 	}
+	// 04:00 UTC = 12:00 UTC+8: 4907 is open every day inside the window.
+	queue.now = time.Date(2026, 10, 5, 4, 0, 0, 0, time.UTC)
+	want = [][]uint32{{4906, 4907}, {4907, 4910}, {4907, 4908}, {4907}, {4907, 4909}, {4906, 4907, 4908, 4910}, {4907, 4909}}
+	for i, ids := range want {
+		conn.write.Reset()
+		if err := s.sendCurrentDayDungeonSchedule(p, uint16(2418+i), "每日窗口核对"); err != nil {
+			t.Fatal(err)
+		}
+		if rest := assertCurrentDayDungeonSchedulePackets(t, conn.write.Bytes(), ids...); len(rest) != 0 {
+			t.Fatalf("周常以外多发数据：%x", rest)
+		}
+	}
 }
 
 func TestDayDungeonScheduleFailureRetriesWholeSnapshot(t *testing.T) {
-	s := &Service{options: options{currentClientVersion: "official-24.9"}}
+	queue := newFakeCurrentDungeonDeathTimerQueue()
+	queue.now = time.Date(2026, 10, 5, 2, 0, 0, 0, time.UTC)
+	s := &Service{options: options{currentClientVersion: "official-24.9"}, gameplayTimers: queue}
 	for failAt := 1; failAt <= 5; failAt++ {
 		failure := errors.New("注入周常开放状态写失败")
 		conn := &failNthDungeonWriteConn{failAt: failAt, err: failure}

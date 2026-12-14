@@ -35,6 +35,10 @@ func TestDayDungeonRejectsClosedOrMissingScheduleAndPreservesOthers(t *testing.T
 			now := time.Date(2026, 10, 5+weekday, 2, 0, 0, 0, time.UTC)
 			err := ValidateDayDungeonSchedule(d, now)
 			open := int64(DayDungeonEvent(now)) == events[0] || int64(DayDungeonEvent(now)) == events[1]
+			if DayDungeonUsesDailyWindow(id) {
+				// 02:00 UTC = 10:00 UTC+8, outside the 12:00-24:00 window.
+				open = DayDungeonWithinWindow(now)
+			}
 			if open && err != nil || !open && !errors.Is(err, ErrDayDungeonClosed) {
 				t.Fatalf("%d %s: %v", id, now, err)
 			}
@@ -47,5 +51,37 @@ func TestDayDungeonRejectsClosedOrMissingScheduleAndPreservesOthers(t *testing.T
 		if err := ValidateDayDungeonSchedule(d, time.Now()); err != nil {
 			t.Fatal("rift entry changed", err)
 		}
+	}
+}
+
+func TestDayDungeonDailyWindowIsTwelveToTwentyFourUTC8(t *testing.T) {
+	path := "dungeon/gcontents/171116_dayofdungeon/chn_daydungeon_02.dgn"
+	doc, err := pvf.Parse(path, "[schedule]\n2421 2424\n[/schedule]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := worldmap.ParseDungeon(4907, path, doc)
+	for _, tc := range []struct {
+		at   time.Time
+		open bool
+	}{
+		{time.Date(2026, 12, 9, 3, 59, 59, 0, time.UTC), false}, // 11:59:59 UTC+8, Wednesday
+		{time.Date(2026, 12, 9, 4, 0, 0, 0, time.UTC), true},    // 12:00 UTC+8, not a PVF weekday
+		{time.Date(2026, 12, 9, 15, 59, 59, 0, time.UTC), true}, // 23:59:59 UTC+8
+		{time.Date(2026, 12, 9, 16, 0, 0, 0, time.UTC), false},  // 24:00 UTC+8
+	} {
+		err := ValidateDayDungeonSchedule(d, tc.at)
+		if tc.open && err != nil || !tc.open && !errors.Is(err, ErrDayDungeonClosed) {
+			t.Fatalf("%s open=%t: %v", tc.at, tc.open, err)
+		}
+	}
+	if DayDungeonUsesDailyWindow(4906) {
+		t.Fatal("daily window leaked to another day dungeon")
+	}
+	if got := DayDungeonNextWindowBoundary(time.Date(2026, 12, 9, 5, 0, 0, 0, time.UTC)); !got.Equal(time.Date(2026, 12, 9, 16, 0, 0, 0, time.UTC)) {
+		t.Fatalf("next boundary = %s", got)
+	}
+	if got := DayDungeonNextWindowBoundary(time.Date(2026, 12, 9, 17, 0, 0, 0, time.UTC)); !got.Equal(time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)) {
+		t.Fatalf("next boundary after midnight = %s", got)
 	}
 }

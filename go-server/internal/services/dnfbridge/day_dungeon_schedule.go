@@ -22,13 +22,10 @@ func (s *Service) sendCurrentDayDungeonSchedule(session *gameSession, event uint
 		s.options.currentClientVersion != "official-24.9" || event < 2418 || event > 2424 {
 		return nil
 	}
-	schedules := dnfdungeon.DayDungeonSchedules()
+	now := s.gameplayNow()
 	var opened []uint32
 	for id := int64(4906); id <= 4910; id++ {
-		open := false
-		for _, day := range schedules[id] {
-			open = open || day == int64(event)
-		}
+		open := dnfdungeon.DayDungeonOpen(id, event, now)
 		if err := s.sendCurrentSceneFixedClass0Packet(session, currentDayDungeonScheduleMsgID,
 			buildCurrentDayDungeonScheduleBody(uint32(id), open), source+"_周常副本开放状态"); err != nil {
 			return err
@@ -39,7 +36,7 @@ func (s *Service) sendCurrentDayDungeonSchedule(session *gameSession, event uint
 	}
 	s.logGameEvent(session, "周常副本开放状态已下发", "char_id", session.selectedCharacterID,
 		"event_id", event, "open_dungeons", opened, "msg_id", currentDayDungeonScheduleMsgID,
-		"reset", "06:00_UTC+8", "source", source)
+		"reset", "06:00_UTC+8", "daily_window", dnfdungeon.DayDungeonWithinWindow(now), "source", source)
 	return nil
 }
 

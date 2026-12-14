@@ -70,8 +70,9 @@ func TestRealPVFDayDungeonPreparedCommitAndActiveRunRetry(t *testing.T) {
 	if err != nil || status.CharacterUsed != 0 || status.AccountCharactersUsed != 0 {
 		t.Fatalf("preparation charged quota: %+v %v", status, err)
 	}
-	// A prepared runtime that crosses into a closed weekday cannot commit.
-	queue.now = time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
+	// A prepared runtime that crosses into the closed part of 4907's daily
+	// 12:00-24:00 UTC+8 window cannot commit.
+	queue.now = time.Date(2026, 10, 9, 2, 0, 0, 0, time.UTC)
 	if err := s.commitDungeonRuntime(session, runtime); !errors.Is(err, dnfdungeon.ErrDayDungeonClosed) {
 		t.Fatalf("closed-day commit accepted: %v", err)
 	}

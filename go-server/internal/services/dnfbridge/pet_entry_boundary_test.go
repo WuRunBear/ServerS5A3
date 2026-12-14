@@ -89,9 +89,10 @@ func TestPetEntryBoundaryFailureSuccessAndDuplicateCommit(t *testing.T) {
 		generation:  7,
 	}
 
-	// The prepared run crosses into a closed weekday. This is a real commit
-	// rejection after preparation, not a pre-lock validation shortcut.
-	queue.now = time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
+	// The prepared run crosses into the closed part of 4907's daily
+	// 12:00-24:00 UTC+8 window. This is a real commit rejection after
+	// preparation, not a pre-lock validation shortcut.
+	queue.now = time.Date(2026, 10, 9, 2, 0, 0, 0, time.UTC)
 	if err := service.commitDungeonRuntime(session, runtime); !errors.Is(err, dnfdungeon.ErrDayDungeonClosed) {
 		t.Fatalf("closed-day commit error = %v, want %v", err, dnfdungeon.ErrDayDungeonClosed)
 	}

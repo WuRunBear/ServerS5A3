@@ -85,7 +85,9 @@ func TestDayDungeonDistinctCharactersAndRepeatedEntryDurablyLimit(t *testing.T) 
 		t.Fatal("counter reset before06", err)
 	}
 	cmd.ObservedAt = cmd.ObservedAt.Add(time.Second)
-	cmd.Dungeon = dayEntryTestDungeon(t, 4907)
+	// 06:00 UTC+8 Sunday: 4907's daily 12:00-24:00 window is closed, so use
+	// the Sunday-scheduled 4909 to prove the counters reset at the boundary.
+	cmd.Dungeon = dayEntryTestDungeon(t, 4909)
 	cmd.CharacterID = "6"
 	result, err := owner.Consume(context.Background(), cmd)
 	if err != nil || result.Status.CharacterUsed != 1 || result.Status.AccountCharactersUsed != 1 {

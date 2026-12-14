@@ -58,6 +58,11 @@ func (s *Service) armCurrentDayDungeonCatalogRefresh(session *gameSession) error
 	}
 	now := s.gameplayNow()
 	next := time.Unix((premium.ServiceDayID(now)+1)*86400-7200, 0)
+	// 4907 的每日 12:00-24:00 窗口也在变化点上重发整组状态表，
+	// 这样在线玩家跨过 12:00 / 24:00 时不用重登就能看到正确开放状态。
+	if window := dnfdungeon.DayDungeonNextWindowBoundary(now); window.Before(next) {
+		next = window
+	}
 	name := fmt.Sprintf("dnf-day-dungeon-catalog:%s", session.connID)
 	return queue.ScheduleAfter(name, next.Sub(now), func(time.Time) {
 		err := s.postGameSessionCharacterEvent(session, "day-dungeon-service-day-refresh", characterID, generation, func() error {

@@ -64,6 +64,10 @@ func TestRealPVFDayDungeonAdmissionPreservesLevelAndSoloLimits(t *testing.T) {
 			queue.now = time.Date(2026, 10, 5+weekday, 4, 0, 0, 0, time.UTC)
 			day := dnfdungeon.DayDungeonEvent(queue.now)
 			open := int64(day) == days[0] || int64(day) == days[1]
+			if dnfdungeon.DayDungeonUsesDailyWindow(id) {
+				// 04:00 UTC = 12:00 UTC+8, inside the daily window.
+				open = dnfdungeon.DayDungeonWithinWindow(queue.now)
+			}
 			err := s.validateDungeonEntryWithTournament(context.Background(), character, d, session)
 			if open && err != nil || !open && !errors.Is(err, dnfdungeon.ErrDayDungeonClosed) {
 				t.Fatalf("dungeon %d day %d open=%v err=%v", id, day, open, err)
@@ -181,11 +185,12 @@ func TestRealPVFDayDungeonCatalogRefreshAndSameDayDedupe(t *testing.T) {
 			if progress.Header.MsgID != 1206 {
 				t.Fatal("progress no longer adjacent")
 			}
-			opened := uint32(4907)
+			opened := []uint32(nil)
+			// 05:59:59 UTC+8 is outside 4907's daily window; 2422 opens 4909.
 			if day == 2422 {
-				opened = 4909
+				opened = []uint32{4909}
 			}
-			assertCurrentDayDungeonSchedulePackets(t, schedule, opened)
+			assertCurrentDayDungeonSchedulePackets(t, schedule, opened...)
 		}
 		if s.currentDayDungeonEvent() != dnfdungeon.DayDungeonEvent(queue.now) {
 			t.Fatal("actual PVF schedule unavailable")
