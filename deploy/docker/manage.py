@@ -310,8 +310,8 @@ def digest(path):
 def private_ipv4(value):
     address = ipaddress.IPv4Address(value)
     if not any(address in ipaddress.ip_network(n) for n in
-               ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
-        raise ValueError("Use an RFC1918 private LAN IPv4 for this local profile")
+               ("10.0.0.0/8", "100.64.0.0/10", "172.16.0.0/12", "192.168.0.0/16")):
+        raise ValueError("Use an RFC1918 private or RFC6598 CGNAT (Tailscale) LAN IPv4 for this local profile")
     return str(address)
 
 

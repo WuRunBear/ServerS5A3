@@ -200,11 +200,13 @@ class DeploymentBoundaries(unittest.TestCase):
             self.assertEqual([p.name for p in Path(directory).iterdir()], ["instance.json"])
             run.assert_not_called()
 
-    def test_only_lan_addresses_are_accepted(self):
-        for value in ("0.0.0.0", "127.0.0.1", "8.8.8.8", "169.254.1.1", "::1"):
+    def test_only_lan_or_cgnat_addresses_are_accepted(self):
+        for value in ("0.0.0.0", "127.0.0.1", "8.8.8.8", "169.254.1.1", "100.63.255.255", "100.128.0.1", "::1"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 manage.private_ipv4(value)
-        self.assertEqual(manage.private_ipv4("192.168.0.101"), "192.168.0.101")
+        for value in ("192.168.0.101", "100.64.0.1", "100.127.255.254"):
+            with self.subTest(value=value):
+                self.assertEqual(manage.private_ipv4(value), value)
 
     def test_secrets_and_database_are_not_published(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(manage, "RUNTIME", Path(directory)):
