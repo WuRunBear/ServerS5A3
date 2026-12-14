@@ -120,6 +120,7 @@ RUNTIME_COMPATIBILITY_VALUES = {
     "DNFBRIDGE_PEER_SKILL_PAGE_TOWN": ("off",),
     "DNFBRIDGE_SKILL_SWITCH_DOWNLINK_SHAPE": ("off",),
     "DNFBRIDGE_SKILL_SWITCH_ANSWER_AT_SCENE_READY": ("off",),
+    "DNFBRIDGE_HELL_PARTY_EPIC_DROP_RATE": None,
 }
 
 
@@ -208,6 +209,9 @@ def runtime_compatibility_env(config):
                     not re.fullmatch(r"[0-9]+", value) or not 0 <= int(value) <= 3600
                 ):
                     raise ValueError("DNFBRIDGE_GUILD_PRESENCE_PERSIST_MIN_INTERVAL_SEC must be off/false/none or an integer from 0 to 3600")
+            elif key == "DNFBRIDGE_HELL_PARTY_EPIC_DROP_RATE":
+                if not re.fullmatch(r"[0-9]+", value) or not 100 <= int(value) <= 1000:
+                    raise ValueError("DNFBRIDGE_HELL_PARTY_EPIC_DROP_RATE must be an integer percent from 100 to 1000")
             else:
                 raise ValueError(f"runtime_compatibility contains unsupported key: {key}")
         elif value not in allowed:

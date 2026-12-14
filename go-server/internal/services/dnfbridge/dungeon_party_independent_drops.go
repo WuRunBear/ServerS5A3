@@ -1,6 +1,10 @@
 package dnfbridge
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
+)
 
 type dungeonDropRecipient struct {
 	CharacterID uint16
@@ -33,6 +37,23 @@ func partyDungeonDropRecipients(runtime *runtimeDungeonState, characterID uint16
 		recipients = append(recipients, dungeonDropRecipient{LukeRepeat: peerRuntime != nil && peerRuntime.lukeRepeat, CharacterID: id, ActorKey: currentSceneActorObjectKey(id), AccountID: member.accountID, Session: member})
 	}
 	return recipients
+}
+
+// partyDungeonMemberCharacterSnapshot reads one member's in-memory character
+// record without a database round trip. It is the record the dungeon runtime
+// loaded at entry, so a town-only potion ledger is already part of it. Cosmetic
+// buff projections read the same snapshot; they never grant or debit anything.
+func partyDungeonMemberCharacterSnapshot(runtime *runtimeDungeonState, characterID uint16) (dnfrepo.CharacterRecord, bool) {
+	if runtime == nil || runtime.partyInstance == nil {
+		return dnfrepo.CharacterRecord{}, false
+	}
+	instance := runtime.lockPartyDungeonInstance()
+	defer unlockPartyDungeonInstance(instance)
+	memberRuntime := instance.memberRuntimes[characterID]
+	if memberRuntime == nil {
+		return dnfrepo.CharacterRecord{}, false
+	}
+	return memberRuntime.Character, true
 }
 
 // Each call consumes a new stretch of the room stream and runs the real PVF

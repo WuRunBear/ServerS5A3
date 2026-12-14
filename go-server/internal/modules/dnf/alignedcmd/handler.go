@@ -678,6 +678,10 @@ type StackableUseProvenanceResolution struct {
 	// Optional, PVF-validated effect for the dedicated town-potion owner;
 	// never a permission to consume the mixed family through the generic gate.
 	TownPotion002 *TownPotion002Definition
+	// Optional, PVF-validated effect for the dedicated epic-drop-buff owner.
+	// The multiplier is a server policy (inventory/epic_drop_buff.go), not a
+	// field read from the client.
+	EpicDropBuff  *EpicDropBuffDefinition
 	ItemID        int64
 	PVFPath       string
 	StackableType string
@@ -908,9 +912,12 @@ type Result struct {
 	AccountCargoMove       *AccountCargoMoveProjection
 	EquipmentUpgradeNotice *EquipmentUpgradeNotice
 
-	ItemUsageChanged      bool   // committed with source consumption; bridge refreshes after ACK/slots
-	UpgradePotionItemID   uint32 // the native use ACK may have displayed this source
-	ExperienceBuffChanged bool   // persisted potion effect; native icon follows ACK/slots
+	ItemUsageChanged    bool   // committed with source consumption; bridge refreshes after ACK/slots
+	UpgradePotionItemID uint32 // the native use ACK may have displayed this source
+	// EpicDropBuffItemID is the epic-drop-buff source committed with the same
+	// ACK; the bridge reprojects native item effects after it.
+	EpicDropBuffItemID    uint32
+	ExperienceBuffChanged bool // persisted potion effect; native icon follows ACK/slots
 	EquipmentMoveFact     *EquipmentMoveFact
 	Decision              Decision
 	Handled               bool

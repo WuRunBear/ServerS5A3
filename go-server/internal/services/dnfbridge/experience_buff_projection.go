@@ -97,7 +97,11 @@ func (s *Service) pruneExpiredUpgradePotions(ctx context.Context, charID uint16,
 			return fmt.Errorf("upgrade potion character owner mismatch")
 		}
 		c = repo.CloneCharacter(c)
-		if inventory.PruneExpiredUpgradePotions(c, s.gameplayNow()) {
+		pruned := inventory.PruneExpiredUpgradePotions(c, s.gameplayNow())
+		if inventory.PruneExpiredEpicDropBuffs(c, s.gameplayNow()) {
+			pruned = true
+		}
+		if pruned {
 			return repo.SaveCharacterFields(ctx, chars, c, repo.CharacterFieldStats)
 		}
 		return nil
@@ -125,7 +129,16 @@ func (s *Service) sendCurrentPotionEffects(p *gameSession, usedItem uint32) erro
 	}
 	now := s.gameplayNow()
 	upgrades, expired := inventory.UpgradePotionDeadlines(c, now)
-	if expired {
+	epicBuffs, epicExpired := inventory.EpicDropBuffDeadlines(c, now)
+	if len(epicBuffs) > 0 {
+		if upgrades == nil {
+			upgrades = make(map[uint32]time.Time, len(epicBuffs))
+		}
+		for id, end := range epicBuffs {
+			upgrades[id] = end
+		}
+	}
+	if expired || epicExpired {
 		c, found, err = s.pruneExpiredUpgradePotions(ctx, identity.character, s.accountIDForSession(p))
 		if err != nil || !found {
 			return err
@@ -135,6 +148,15 @@ func (s *Service) sendCurrentPotionEffects(p *gameSession, usedItem uint32) erro
 		}
 		now = s.gameplayNow()
 		upgrades, _ = inventory.UpgradePotionDeadlines(c, now)
+		epicBuffs, _ = inventory.EpicDropBuffDeadlines(c, now)
+		if len(epicBuffs) > 0 {
+			if upgrades == nil {
+				upgrades = make(map[uint32]time.Time, len(epicBuffs))
+			}
+			for id, end := range epicBuffs {
+				upgrades[id] = end
+			}
+		}
 	}
 	rows, next := currentExperiencePotionRows(c, now)
 	old := p.experiencePotionEffects

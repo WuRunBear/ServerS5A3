@@ -566,6 +566,7 @@ func (s *Service) handleDungeonMonsterDeathRequest(
 				} else {
 					for _, recipient := range partyDungeonDropRecipients(runtime, session.selectedCharacterID, playerObjectKey) {
 						granted := 0
+						rewardRequest.EpicDropMultiplierBP = s.epicDropMultiplierBPForRecipient(session, runtime, recipient)
 						if visit, visitErr := runtime.currentDungeonRoomVisit(scene); visitErr == nil && visit != nil {
 							rewardRequest.rng = newCurrentDungeonDropLCG(visit.DropRNG)
 						}

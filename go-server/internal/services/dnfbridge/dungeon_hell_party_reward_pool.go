@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"longheng.io/server/internal/modules/dnf/inventory"
 	dnfpvf "longheng.io/server/internal/modules/dnf/pvf"
 	"longheng.io/server/internal/modules/dnf/worldmap"
 )
@@ -196,6 +197,13 @@ func (info *hellPartyRewardDropInfo) rateForLevel(level, dungeonDifficulty int64
 
 // rarityForRoll 逐行对应厂商 `:203-223 RollHellRarity`（`roll` 已是 `lcg.Next(1000000)+1`）。
 func (info *hellPartyRewardDropInfo) rarityForRoll(hellDifficulty byte, roll int64) int64 {
+	return info.rarityForRollWithMultiplier(hellDifficulty, roll, inventory.EpicDropBuffMultiplierScale)
+}
+
+// rarityForRollWithMultiplier 与 rarityForRoll 逐字节相同，只是先按史诗Buff药剂
+// 的倍率放大 rarity 4 的阈值带宽（本仓策略，见 scaledEpicRarityThresholds）。
+// 随机数消费不变：仍然只有调用方已经抽出的那一个 roll。
+func (info *hellPartyRewardDropInfo) rarityForRollWithMultiplier(hellDifficulty byte, roll, multiplierBP int64) int64 {
 	if info == nil || len(info.RarityThresholds) == 0 {
 		return 0
 	}
@@ -206,7 +214,7 @@ func (info *hellPartyRewardDropInfo) rarityForRoll(hellDifficulty byte, roll int
 	if row >= len(info.RarityThresholds) {
 		row = len(info.RarityThresholds) - 1
 	}
-	values := info.RarityThresholds[row]
+	values := scaledEpicRarityThresholds(info.RarityThresholds[row], multiplierBP)
 	limit := len(values)
 	if limit > hellPartyRewardMaxRarityRow {
 		limit = hellPartyRewardMaxRarityRow
@@ -217,6 +225,61 @@ func (info *hellPartyRewardDropInfo) rarityForRoll(hellDifficulty byte, roll int
 		}
 	}
 	return 0
+}
+
+// scaledEpicRarityThresholds 把 rarity 4 的累积带宽按 multiplierBP 放大，
+// 多出来的宽度从更低档（从高到低）按原宽度扣除，保持累积阈值单调且总和不变。
+//
+// 这是本仓的受控策略，不是厂商语义：它只改变“同一个均匀数落在哪一档”的映射，
+// 不额外抽随机数，也不让总概率超过 1000000。multiplierBP <= 10000 时原样返回。
+func scaledEpicRarityThresholds(values []int64, multiplierBP int64) []int64 {
+	scaled, _ := scaledEpicRarityThresholdsFactor(values, multiplierBP)
+	return scaled
+}
+
+// scaledEpicRarityThresholdsFactor 与 scaledEpicRarityThresholds 相同，并返回
+// 实际达成的倍率（万分比，10000 = 没变）。当 rarity 4 已经覆盖整个随机区间时
+// 达成倍率仍是 10000：调用方可以把剩余倍率放到命中概率上（见
+// epicChanceMultiplierBP）。
+func scaledEpicRarityThresholdsFactor(values []int64, multiplierBP int64) ([]int64, int64) {
+	if multiplierBP <= inventory.EpicDropBuffMultiplierScale || len(values) < 6 {
+		return values, inventory.EpicDropBuffMultiplierScale
+	}
+	widths := make([]int64, 6)
+	previous := int64(0)
+	for i := 0; i < 6; i++ {
+		widths[i] = values[i] - previous
+		if widths[i] < 0 {
+			return values, inventory.EpicDropBuffMultiplierScale
+		}
+		previous = values[i]
+	}
+	baseEpicWidth := widths[4]
+	// 0 × 倍率仍是 0：不从无到有制造史诗。
+	if baseEpicWidth <= 0 {
+		return values, inventory.EpicDropBuffMultiplierScale
+	}
+	extra := baseEpicWidth * (multiplierBP - inventory.EpicDropBuffMultiplierScale) / inventory.EpicDropBuffMultiplierScale
+	added := int64(0)
+	for i := 3; i >= 0 && extra > 0; i-- {
+		take := min(extra, widths[i])
+		widths[i] -= take
+		extra -= take
+		added += take
+	}
+	if added == 0 {
+		return values, inventory.EpicDropBuffMultiplierScale
+	}
+	achieved := inventory.EpicDropBuffMultiplierScale + added*inventory.EpicDropBuffMultiplierScale/baseEpicWidth
+	widths[4] += added
+	scaled := make([]int64, len(values))
+	copy(scaled, values)
+	total := int64(0)
+	for i := 0; i < 6; i++ {
+		total += widths[i]
+		scaled[i] = total
+	}
+	return scaled, achieved
 }
 
 // parseHellPartyRewardDropInfo 只认 hell 文件的三段；**不复用**
@@ -843,7 +906,7 @@ func (request hellPartyRewardRequest) hellPartyRewardRarityRoll(
 		return request.rollRarity(), hellPartyRewardLegacyRateSource, 0, nil
 	}
 	roll := int64(request.rng.Next(hellPartyRewardRarityRollBound)) + 1
-	return info.rarityForRoll(request.AbyssPartyDifficulty, roll), hellPartyRewardDropInfoPath, roll, nil
+	return info.rarityForRollWithMultiplier(request.AbyssPartyDifficulty, roll, request.epicDropMultiplierBP()), hellPartyRewardDropInfoPath, roll, nil
 }
 
 // hellPartyRewardEquipment 选一件装备（`ChooseEquipment` 的调用点）：

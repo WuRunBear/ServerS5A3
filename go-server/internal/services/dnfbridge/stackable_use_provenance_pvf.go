@@ -87,6 +87,10 @@ func resolveCurrentStackableUseProvenance(catalog *pvfDungeonDropCatalog, itemID
 		if err != nil {
 			return resolution, err
 		}
+		resolution.EpicDropBuff, err = resolveEpicDropBuffPotion(catalog, itemID)
+		if err != nil {
+			return resolution, err
+		}
 	}
 	return resolution, nil
 }

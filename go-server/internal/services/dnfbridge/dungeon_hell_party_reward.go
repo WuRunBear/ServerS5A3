@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strconv"
 	"strings"
 
 	dnfdrops "longheng.io/server/internal/modules/dnf/drop"
+	"longheng.io/server/internal/modules/dnf/inventory"
 	"longheng.io/server/internal/modules/dnf/worldmap"
 )
 
@@ -163,6 +165,10 @@ type hellPartyRewardRequest struct {
 	AbyssPartyDifficulty byte
 	RewardRollCount      int64
 	GroupID              int64
+	// EpicDropMultiplierBP is the recipient's active epic-drop-buff
+	// multiplier in basis points (10000 = no buff). It is read from the
+	// server-owned character ledger, never from the client request.
+	EpicDropMultiplierBP int64
 
 	dungeonMonsterCatalog *pvfDungeonMonsterCatalog
 	dropCatalog           *pvfDungeonDropCatalog
@@ -234,6 +240,10 @@ type hellPartyRewardResult struct {
 	// EpicWindowActive = 这一次投骰**真的**在按窗口否决命中
 	// （修复档 + 收窄闸门 + `within` 次序）。其余各档逐字节等于今天，闸门不参与。
 	EpicWindowActive bool
+	// EpicDropMultiplierBP 是本次结算生效的史诗倍率（万分比，10000 = 无）：
+	// 运维基础倍率与史诗Buff药剂倍率的乘积。
+	// 它是本仓策略：窗口与稀有度分布按它放大，投骰次数与随机数消耗不变。
+	EpicDropMultiplierBP int64
 	// EpicExpectationPPM = 这一次结算期望落地几件史诗 × 1e6
 	// （`8 抽 × 876/1001 × 窗口`；闸门没生效时恒为 0，绝不假装一个数。
 	// 默认档下是**准确值**，显式列表档下只当上界看，见 `abyssEpicExpectationPPM`）。
@@ -268,6 +278,8 @@ type hellPartyRewardResult struct {
 // 它同样**不多抽也不少抽任何随机数** ⇒ 房间掉落 LCG 轨迹逐位不变。
 func hellPartyRewardRolls(request hellPartyRewardRequest) (hellPartyRewardResult, error) {
 	result := hellPartyRewardResult{GroupID: request.GroupID, RewardRollCount: request.RewardRollCount}
+	multiplierBP := request.epicDropMultiplierBP()
+	result.EpicDropMultiplierBP = multiplierBP
 	// 稀有度闸门（操作者要求：深渊只掉史诗，见 `dungeon_hell_party_reward_rarity.go`）：
 	// **先**读开关，这样任何提前返回也把三个开关读数带进事件
 	// （`rarity_mode=` / `rarity_allowed=` / `rarity_switch=`）。
@@ -278,6 +290,9 @@ func hellPartyRewardRolls(request hellPartyRewardRequest) (hellPartyRewardResult
 	// 史诗落地概率闸门（操作者 2026-09-29 第 9 条「打 4-5 个深渊房间看到一个史诗装备」）：
 	// 同样**先**读，任何提前返回也把读数带进事件。
 	epicWindow := abyssEpicWindowPlanFromEnv()
+	if multiplierBP > inventory.EpicDropBuffMultiplierScale {
+		epicWindow.Width = scaleEpicWindowWidth(epicWindow.Width, multiplierBP)
+	}
 	result.EpicWindow = epicWindow.Width
 	result.EpicWindowSwitch = epicWindow.switchText()
 	result.EpicWindowSource = epicWindow.Source
@@ -332,6 +347,14 @@ func hellPartyRewardRolls(request hellPartyRewardRequest) (hellPartyRewardResult
 		return result, nil
 	}
 	chance := int(rate) * hellPartyRewardBaseDropRate / hellPartyRewardChancePercentDivisor
+	// 史诗Buff药剂的受控倍率：窗口生效时由窗口承担（上面已放大）；
+	// 否则先由稀有度带宽承担，带宽已经饱和（rarity 4 = 100%）时把剩余倍率
+	// 放在命中概率上，这样“每次命中都是史诗”的配置也能真的加速掉落。
+	if !result.EpicWindowActive {
+		if residual := request.epicChanceMultiplierBP(decision); residual > inventory.EpicDropBuffMultiplierScale {
+			chance = int(scaleHitChanceThreshold(int64(chance), residual))
+		}
+	}
 	result.Chance = chance
 	// 这一次结算期望落地几件史诗（× 1e6）：`抽数 × 命中率 × 窗口`。
 	// 只在闸门真的生效时有意义（其余各档返回 0，绝不假装一个数）。
@@ -455,6 +478,131 @@ func (request hellPartyRewardRequest) rewardRollCount() int64 {
 	return count
 }
 
+// epicDropMultiplierHardCapBP 是服务端策略的硬上限（×10）。白名单药水最大
+// 只有 ×2；更高的值只可能来自被手改的存档或运维配置，绝不无限放大。
+const epicDropMultiplierHardCapBP = int64(100000)
+
+// hellPartyEpicDropRateEnv is an operator policy multiplier on the epic drop
+// probability, in percent (100 = unchanged, 150 = +50%). It composes with the
+// epic buff potion multiplier. Both are server-side policy; neither is read
+// from the client request.
+const hellPartyEpicDropRateEnv = "DNFBRIDGE_HELL_PARTY_EPIC_DROP_RATE"
+
+// hellPartyEpicDropRateMultiplierBP parses the operator multiplier.
+// Unset, malformed, below 100 or above 1000 falls back to unchanged.
+func hellPartyEpicDropRateMultiplierBP() int64 {
+	raw := strings.TrimSpace(os.Getenv(hellPartyEpicDropRateEnv))
+	if raw == "" {
+		return inventory.EpicDropBuffMultiplierScale
+	}
+	percent, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || percent < 100 || percent > 1000 {
+		return inventory.EpicDropBuffMultiplierScale
+	}
+	return percent * 100
+}
+
+// epicDropMultiplierBP 归一化本次结算的史诗倍率：运维基础倍率 × 药水倍率。
+// <=10000（无 buff、无运维倍率）一律返回 10000，异常大值封顶。
+// 它只来自服务端配置与角色账本，不读客户端字段。
+func (request hellPartyRewardRequest) epicDropMultiplierBP() int64 {
+	multiplier := hellPartyEpicDropRateMultiplierBP()
+	if request.EpicDropMultiplierBP > inventory.EpicDropBuffMultiplierScale {
+		multiplier = multiplier * request.EpicDropMultiplierBP / inventory.EpicDropBuffMultiplierScale
+	}
+	if multiplier < inventory.EpicDropBuffMultiplierScale {
+		multiplier = inventory.EpicDropBuffMultiplierScale
+	}
+	if multiplier > epicDropMultiplierHardCapBP {
+		multiplier = epicDropMultiplierHardCapBP
+	}
+	return multiplier
+}
+
+// scaleEpicWindowWidth 把史诗落地窗口按倍率放大并封顶在 1000000。
+// 宽度 <= 0（显式关闭）保持 0：buff 不能把“不掉”变成“掉”。
+func scaleEpicWindowWidth(width, multiplierBP int64) int64 {
+	if width <= 0 || multiplierBP <= inventory.EpicDropBuffMultiplierScale {
+		return width
+	}
+	scaled := width * multiplierBP / inventory.EpicDropBuffMultiplierScale
+	if scaled > abyssEpicWindowBound {
+		scaled = abyssEpicWindowBound
+	}
+	return scaled
+}
+
+// epicRaritySaturated reports whether rarity 4 already covers the whole
+// uniform roll range [1, 1000000]. In that configuration widening the epic band
+// is a no-op, and every hit already is an epic.
+func epicRaritySaturated(values []int64) bool {
+	return len(values) >= 6 && values[3] <= 0 && values[4] >= hellPartyRewardRarityRollBound
+}
+
+// epicChanceMultiplierBP is the residual multiplier for the hit-chance
+// threshold. It is the full epic buff multiplier only when rarity 4 is
+// saturated (the rarity band cannot absorb anything): there, epic drops equal
+// hits, so scaling the hit probability scales the epic drop rate exactly.
+// Otherwise the rarity band carries the multiplier and this returns 10000.
+func (request hellPartyRewardRequest) epicChanceMultiplierBP(decision hellPartyRewardTierDecision) int64 {
+	multiplierBP := request.epicDropMultiplierBP()
+	if multiplierBP <= inventory.EpicDropBuffMultiplierScale {
+		return inventory.EpicDropBuffMultiplierScale
+	}
+	var values []int64
+	if decision.UseFixedTier {
+		info, err := request.dropCatalog.hellPartyRewardDropInfo()
+		if err != nil {
+			return inventory.EpicDropBuffMultiplierScale
+		}
+		row := int(request.AbyssPartyDifficulty) - 1
+		if row < 0 {
+			row = 0
+		}
+		if row >= len(info.RarityThresholds) {
+			row = len(info.RarityThresholds) - 1
+		}
+		if row < 0 {
+			return inventory.EpicDropBuffMultiplierScale
+		}
+		values = info.RarityThresholds[row]
+	} else {
+		thresholds := request.rules.RawTables().RarityDecision
+		row := int(request.AbyssPartyDifficulty) - 1
+		if row < 0 {
+			row = 0
+		}
+		if row >= len(thresholds) {
+			row = len(thresholds) - 1
+		}
+		if row < 0 {
+			return inventory.EpicDropBuffMultiplierScale
+		}
+		values = thresholds[row][:]
+	}
+	if !epicRaritySaturated(values) {
+		return inventory.EpicDropBuffMultiplierScale
+	}
+	return multiplierBP
+}
+
+// scaleHitChanceThreshold scales the `lcg.Next(1001)` hit threshold so that the
+// hit probability (chance+1)/1001 is multiplied exactly, capped at 1000
+// (always hit). A non-positive chance stays at zero.
+func scaleHitChanceThreshold(chance, multiplierBP int64) int64 {
+	if chance < 0 {
+		chance = 0
+	}
+	if multiplierBP <= inventory.EpicDropBuffMultiplierScale {
+		return chance
+	}
+	scaled := (chance+1)*multiplierBP/inventory.EpicDropBuffMultiplierScale - 1
+	if scaled > 1000 {
+		scaled = 1000
+	}
+	return scaled
+}
+
 // difficultyIndex 对应厂商 `HellMonsterDropConfig.cs:47`：
 // `Math.Max(0, Math.Min(dungeonDifficulty, rates.Length - 1))`。
 func (request hellPartyRewardRequest) difficultyIndex() int {
@@ -483,7 +631,7 @@ func (request hellPartyRewardRequest) rollRarity() int64 {
 	if row < 0 {
 		return 0
 	}
-	values := thresholds[row]
+	values := scaledEpicRarityThresholds(thresholds[row][:], request.epicDropMultiplierBP())
 	roll := int64(request.rng.Next(hellPartyRewardRarityRollBound)) + 1
 	limit := len(values)
 	if limit > hellPartyRewardMaxRarityRow {
@@ -903,6 +1051,7 @@ func hellPartyRewardRollFields(
 		"epic_window_switch", result.EpicWindowSwitch,
 		"epic_window_source", result.EpicWindowSource,
 		"epic_window_active", result.EpicWindowActive,
+		"epic_drop_multiplier_bp", result.EpicDropMultiplierBP,
 		"rolls_epic_window", result.EpicGated,
 		"epic_expectation_ppm", result.EpicExpectationPPM,
 		"selected_items", hellPartyRewardItemList(result.Selected),
@@ -912,6 +1061,30 @@ func hellPartyRewardRollFields(
 		"switch", hellPartyRewardRollModeFromEnv().String(),
 		"source", source,
 	}
+}
+
+// epicDropMultiplierBPForRecipient returns the active epic-drop-buff
+// multiplier of one hell-reward recipient, read from that character's
+// server-owned ledger. The potion is town-only, so the record loaded when the
+// dungeon was entered already carries it; expiry is checked against now.
+// A peer without a live runtime snapshot simply gets no buff.
+func (s *Service) epicDropMultiplierBPForRecipient(session *gameSession, runtime *runtimeDungeonState, recipient dungeonDropRecipient) int64 {
+	if s == nil || session == nil || runtime == nil {
+		return 0
+	}
+	character := runtime.Character
+	if recipient.CharacterID != session.selectedCharacterID {
+		member, ok := partyDungeonMemberCharacterSnapshot(runtime, recipient.CharacterID)
+		if !ok {
+			return 0
+		}
+		character = member
+	}
+	_, _, multiplierBP := inventory.EpicDropBuffActive(character, s.gameplayNow())
+	if multiplierBP <= inventory.EpicDropBuffMultiplierScale {
+		return 0
+	}
+	return multiplierBP
 }
 
 // logHellPartyRewardRoll 是主事件：一次奖励投骰的全部对账字段。

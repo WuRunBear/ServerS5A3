@@ -197,7 +197,7 @@ func currentNativePVFHellReward(request hellPartyRewardRequest) (hellPartyReward
 	if rate > 1000 {
 		rate = 1000
 	}
-	r.Chance = int(rate)
+	chance := rate
 	row := int(request.AbyssPartyDifficulty) - 1
 	if row < 0 {
 		row = 0
@@ -219,6 +219,13 @@ func currentNativePVFHellReward(request hellPartyRewardRequest) (hellPartyReward
 	if previous < 1000000 {
 		return r, fmt.Errorf("PVF hell rarity thresholds do not cover the random range")
 	}
+	// 史诗Buff药剂的受控倍率：稀有度带宽能吃下就由带宽承担
+	// （rarityForRollWithMultiplier 已应用），这里只处理 rarity 4 已经饱和、
+	// 带宽无事可做的配置，把倍率放到命中概率上。
+	if epicRaritySaturated(thresholds[:6]) {
+		chance = scaleHitChanceThreshold(chance, request.epicDropMultiplierBP())
+	}
+	r.Chance = int(chance)
 	ref, found := info.GradeRanges[request.DungeonBasisLevel]
 	if !found || ref.Down < 0 || ref.Up < 0 {
 		return r, fmt.Errorf("PVF hell item level reference missing/invalid")
@@ -248,7 +255,7 @@ func currentNativePVFHellReward(request hellPartyRewardRequest) (hellPartyReward
 			r.Misses++
 			continue
 		}
-		rarity := info.rarityForRoll(request.AbyssPartyDifficulty, int64(request.rng.Next(1000000))+1)
+		rarity := info.rarityForRollWithMultiplier(request.AbyssPartyDifficulty, int64(request.rng.Next(1000000))+1, request.epicDropMultiplierBP())
 		r.RarityRolls++
 		r.RarityDrawn[rarity]++
 		items := candidates[rarity]

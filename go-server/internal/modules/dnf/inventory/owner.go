@@ -319,7 +319,7 @@ type UseStackableResult struct {
 	UnlimitedUse bool
 	// TrainingRoomPreserved 为真表示本次使用发生在已提交的风振修炼道场内，
 	// 经运行时 PVF 确证无持久/经济副作用的战斗消耗品保留原数量不扣库。
-	TrainingRoomPreserved bool
+	TrainingRoomPreserved   bool
 	PVFPath                 string
 	StackableType           string
 	PremiumActivated        bool
@@ -341,6 +341,11 @@ type UseStackableResult struct {
 	UpgradeRateBuffBonus  int
 	UpgradeRateBuffUntil  int64
 	UpgradeRateBuffItemID int64
+	// 史诗Buff药剂这一次记账的事实（见 epic_drop_buff.go）。
+	// EpicDropBuffItemID 为 0 = 这次不是史诗Buff药剂。
+	EpicDropBuffItemID     int64
+	EpicDropBuffMultiplier int64
+	EpicDropBuffUntilMs    int64
 }
 
 // DeletedItem records one applied inventory removal.
@@ -2486,6 +2491,9 @@ func (o *Owner) UseStackable(ctx context.Context, cmd Command, premiumResolver a
 	}
 
 	if result, handled, err := o.tryTownPotion002(ctx, cmd); handled {
+		return result, err
+	}
+	if result, handled, err := o.tryEpicDropBuffPotion(ctx, cmd); handled {
 		return result, err
 	}
 	if premiumResolver != nil {
