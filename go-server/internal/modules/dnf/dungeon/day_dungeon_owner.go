@@ -27,6 +27,22 @@ func DayDungeonCharacterEntryLimit(dungeonID int64) int64 {
 	return 0
 }
 
+// DayDungeonCharacterEntryLimitAt is the per-character limit for the service
+// day containing now. 4907 牛头怪军团 allows a second entry on Thursday and
+// Sunday (operator request 2026-12-14); every other dungeon and day keeps the
+// base limit. The counter itself still resets at 06:00 UTC+8.
+func DayDungeonCharacterEntryLimitAt(dungeonID int64, now time.Time) int64 {
+	limit := DayDungeonCharacterEntryLimit(dungeonID)
+	if limit == 0 || dungeonID != 4907 {
+		return limit
+	}
+	switch DayDungeonEvent(now) {
+	case 2421, 2424: // Thursday, Sunday
+		return 2
+	}
+	return limit
+}
+
 type dayDungeonAccountState struct {
 	Version    int      `json:"version"`
 	Day        int64    `json:"day"`
@@ -105,7 +121,7 @@ func dayDungeonStatus(account dnfrepo.AccountRecord, character dnfrepo.Character
 	if err != nil {
 		return dayDungeonAccountState{}, DayDungeonEntryStatus{}, err
 	}
-	status := DayDungeonEntryStatus{CharacterUsed: used, CharacterLimit: DayDungeonCharacterEntryLimit(cmd.Dungeon.ID), AccountCharactersUsed: int64(len(state.Characters)), AccountCharacterLimit: cmd.AccountCharacterLimit}
+	status := DayDungeonEntryStatus{CharacterUsed: used, CharacterLimit: DayDungeonCharacterEntryLimitAt(cmd.Dungeon.ID, cmd.ObservedAt), AccountCharactersUsed: int64(len(state.Characters)), AccountCharacterLimit: cmd.AccountCharacterLimit}
 	for _, id := range state.Characters {
 		if id == cmd.CharacterID {
 			status.CharacterAdmitted = true

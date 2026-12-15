@@ -85,3 +85,20 @@ func TestDayDungeonDailyWindowIsTwelveToTwentyFourUTC8(t *testing.T) {
 		t.Fatalf("next boundary after midnight = %s", got)
 	}
 }
+
+func TestDayDungeonCharacterEntryLimitAllowsSecondEntryOnThursdayAndSunday(t *testing.T) {
+	// 2026-10-05 is Monday; 20:00 UTC+8 is inside 4907's daily window.
+	for offset := 0; offset < 7; offset++ {
+		now := time.Date(2026, 10, 5+offset, 12, 0, 0, 0, time.UTC)
+		want := int64(1)
+		if offset == 3 || offset == 6 {
+			want = 2
+		}
+		if got := DayDungeonCharacterEntryLimitAt(4907, now); got != want {
+			t.Fatalf("%s: 4907 limit = %d want %d", now, got, want)
+		}
+		if got := DayDungeonCharacterEntryLimitAt(4908, now); got != 1 {
+			t.Fatalf("%s: 4908 limit = %d want 1", now, got)
+		}
+	}
+}

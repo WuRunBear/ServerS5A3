@@ -51,7 +51,7 @@ func TestRealPVFDayDungeonPreparedCommitAndActiveRunRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	queue := newFakeCurrentDungeonDeathTimerQueue()
-	queue.now = time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
+	queue.now = time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)
 	s := &Service{options: options{currentClientVersion: "official-24.9", pvfPath: path, gameUpperBodyCodec: gameUpperBodyCodecPlain}, worldMapTable: table, worldMapResolver: resolver, dungeonMonsterTable: monsters, initialEquipmentArchive: a, adventureGroupTable: adventure, gameplayTimers: queue, dungeonChoice: func(int) (int, error) { return 0, nil }, dungeonSeed: func() (uint32, error) { return 1, nil }, repositoryProvider: func() (dnfrepo.Group, bool) { return repos, true }}
 	session := &gameSession{selectedCharacterID: 31, accountID: character.AccountID, conn: &bufferConn{}, connID: "day-prepared"}
 	bindDungeonSelectorOriginForTestAt(t, s, session, 107, 0, 250, 224)
@@ -76,7 +76,7 @@ func TestRealPVFDayDungeonPreparedCommitAndActiveRunRetry(t *testing.T) {
 	if err := s.commitDungeonRuntime(session, runtime); !errors.Is(err, dnfdungeon.ErrDayDungeonClosed) {
 		t.Fatalf("closed-day commit accepted: %v", err)
 	}
-	queue.now = time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
+	queue.now = time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)
 	status, err = owner.Status(ctx, cmd)
 	if err != nil || status.CharacterUsed != 0 || status.AccountCharactersUsed != 0 || session.dungeon.runtime != nil {
 		t.Fatalf("closed-day rejection charged quota or adopted runtime: %+v %v", status, err)

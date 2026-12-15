@@ -174,3 +174,27 @@ func TestDayDungeonAtomicFailureAndForgedOwnerDoNotConsume(t *testing.T) {
 		t.Fatal("closed day consumed", err)
 	}
 }
+
+func TestDayDungeon4907AllowsSecondEntryOnlyOnThursdayAndSunday(t *testing.T) {
+	for _, tc := range []struct {
+		at    time.Time
+		limit int64
+	}{
+		{time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC), 1},  // Wednesday
+		{time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC), 2},  // Thursday
+		{time.Date(2026, 10, 11, 12, 0, 0, 0, time.UTC), 2}, // Sunday
+	} {
+		repos, owner, cmd := dayEntryFixture(t, 4907)
+		cmd.ObservedAt = tc.at
+		for count := int64(1); count <= tc.limit; count++ {
+			result, err := owner.Consume(context.Background(), cmd)
+			if err != nil || result.Status.CharacterUsed != count || result.Status.CharacterLimit != tc.limit {
+				t.Fatalf("%s entry %d: %+v %v", tc.at, count, result, err)
+			}
+			owner, _ = NewDayDungeonEntryOwner(repos)
+		}
+		if _, err := owner.Consume(context.Background(), cmd); !errors.Is(err, ErrDailyEntryLimit) {
+			t.Fatalf("%s: entry over the limit accepted: %v", tc.at, err)
+		}
+	}
+}
